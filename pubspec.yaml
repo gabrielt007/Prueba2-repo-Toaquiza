@@ -1,0 +1,26 @@
+name: cotopaxi_rescue
+description: "Base Flutter para rescate y monitoreo andino."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_map: ^8.4.0
+  geolocator: ^14.2.0
+  http: ^1.7.0
+  latlong2: ^0.10.1
+  material_ui: ^1.1.0
+  sensors_plus: ^7.1.1
+  supabase_flutter: ^2.18.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

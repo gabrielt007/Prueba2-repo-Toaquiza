@@ -11,8 +11,10 @@ import '../../domain/entities/location_access_status.dart';
 import '../../domain/entities/position_sending_error.dart';
 import '../../domain/entities/rescue_user.dart';
 import '../../domain/entities/system_chat_message.dart';
+import '../../domain/entities/weather_conditions.dart';
 import '../../domain/use_cases/confirm_fall.dart';
 import '../../domain/use_cases/detect_fall.dart';
+import '../../domain/use_cases/get_weather_at_position.dart';
 import '../../domain/use_cases/report_mountaineer_safe.dart';
 import '../../domain/use_cases/set_simulated_acceleration.dart';
 import '../../domain/use_cases/simulate_fall.dart';
@@ -37,6 +39,7 @@ class RolePage extends StatefulWidget {
     required this.watchFallAlerts,
     required this.watchAndinistaPosition,
     required this.watchPositionSendingErrors,
+    required this.getWeatherAtPosition,
     super.key,
   });
 
@@ -53,6 +56,7 @@ class RolePage extends StatefulWidget {
   final WatchFallAlerts watchFallAlerts;
   final WatchAndinistaPosition watchAndinistaPosition;
   final WatchPositionSendingErrors watchPositionSendingErrors;
+  final GetWeatherAtPosition getWeatherAtPosition;
 
   @override
   State<RolePage> createState() => _RolePageState();
@@ -73,10 +77,15 @@ class _RolePageState extends State<RolePage> {
   GeoPosition? _andinistaPosition;
   bool _isSimulated = false;
   bool _mapReady = false;
+  bool _isLoadingWeather = false;
+  bool _weatherFailed = false;
+  bool _hasRequestedInitialWeather = false;
   bool _fallWasSimulated = false;
   bool _isSendingSafeMessage = false;
   bool _isSavingFall = false;
   int? _countdownSeconds;
+  int _weatherRequestId = 0;
+  WeatherConditions? _weather;
   List<SystemChatMessage> _systemMessages = const [];
   List<FallEvent> _fallAlerts = const [];
   PositionSendingError? _positionSendingError;
@@ -110,9 +119,43 @@ class _RolePageState extends State<RolePage> {
   void _onAndinistaPosition(GeoPosition position) {
     if (!mounted) return;
     setState(() => _andinistaPosition = position);
+    if (!_hasRequestedInitialWeather) {
+      _hasRequestedInitialWeather = true;
+      unawaited(_loadWeather(position));
+    }
     if (_mapReady) {
       _mapController.move(LatLng(position.latitude, position.longitude), 14);
     }
+  }
+
+  Future<void> _loadWeather(GeoPosition position) async {
+    final requestId = ++_weatherRequestId;
+    setState(() {
+      _isLoadingWeather = true;
+      _weatherFailed = false;
+      _weather = null;
+    });
+    try {
+      final weather = await widget.getWeatherAtPosition(position);
+      if (!mounted || requestId != _weatherRequestId) return;
+      setState(() {
+        _weather = weather;
+        _isLoadingWeather = false;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _weatherRequestId) return;
+      setState(() {
+        _weather = null;
+        _weatherFailed = true;
+        _isLoadingWeather = false;
+      });
+    }
+  }
+
+  void _refreshWeather() {
+    final position = _andinistaPosition;
+    if (position == null || _isLoadingWeather) return;
+    unawaited(_loadWeather(position));
   }
 
   void _subscribeToAcceleration() {
@@ -304,6 +347,7 @@ class _RolePageState extends State<RolePage> {
 
   @override
   void dispose() {
+    _weatherRequestId++;
     _countdownTimer?.cancel();
     widget.detectFall.reset();
     unawaited(_accelerationSubscription?.cancel());
@@ -397,12 +441,52 @@ class _RolePageState extends State<RolePage> {
               subtitle: Text(latestAlert.details),
             ),
           ),
+        _buildWeatherCard(),
         const SizedBox(height: 8),
         Expanded(flex: 3, child: _buildMap()),
         const Divider(),
         const Text('Mensajes del sistema'),
         Expanded(flex: 1, child: _buildSystemMessages()),
       ],
+    );
+  }
+
+  Widget _buildWeatherCard() {
+    final position = _andinistaPosition;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Clima en la posición del andinista'),
+            const SizedBox(height: 4),
+            if (position == null)
+              const Text('Esperando la posición del andinista.')
+            else if (_isLoadingWeather)
+              const Text('Consultando clima...')
+            else if (_weatherFailed)
+              const Text('No se pudo obtener el clima')
+            else if (_weather != null) ...[
+              Text(
+                'Temperatura: '
+                '${_weather!.temperatureCelsius.toStringAsFixed(1)} °C',
+              ),
+              Text('Viento: ${_weather!.windSpeedKmh.toStringAsFixed(1)} km/h'),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: position == null || _isLoadingWeather
+                    ? null
+                    : _refreshWeather,
+                child: Text(_weatherFailed ? 'Reintentar' : 'Actualizar'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

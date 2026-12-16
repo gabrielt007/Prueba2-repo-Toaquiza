@@ -6,13 +6,16 @@ import 'package:cotopaxi_rescue/domain/entities/geo_position.dart';
 import 'package:cotopaxi_rescue/domain/entities/location_access_status.dart';
 import 'package:cotopaxi_rescue/domain/entities/position_sending_error.dart';
 import 'package:cotopaxi_rescue/domain/entities/system_chat_message.dart';
+import 'package:cotopaxi_rescue/domain/entities/weather_conditions.dart';
 import 'package:cotopaxi_rescue/domain/repositories/accelerometer_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/chat_message_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/fall_event_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/location_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/position_tracking_repository.dart';
+import 'package:cotopaxi_rescue/domain/repositories/weather_repository.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/confirm_fall.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/detect_fall.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/get_weather_at_position.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/report_mountaineer_safe.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/set_simulated_acceleration.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/simulate_fall.dart';
@@ -34,12 +37,14 @@ void main() {
   late _AccelerometerRepository accelerometerRepository;
   late _FallEventRepository fallEventRepository;
   late _ChatMessageRepository chatMessageRepository;
+  late _WeatherRepository weatherRepository;
 
   setUp(() {
     trackingRepository = _TrackingRepository();
     accelerometerRepository = _AccelerometerRepository();
     fallEventRepository = _FallEventRepository();
     chatMessageRepository = _ChatMessageRepository();
+    weatherRepository = _WeatherRepository();
   });
 
   tearDown(() async {
@@ -73,6 +78,7 @@ void main() {
         watchPositionSendingErrors: WatchPositionSendingErrors(
           trackingRepository,
         ),
+        getWeatherAtPosition: GetWeatherAtPosition(weatherRepository),
       ),
     );
   }
@@ -181,6 +187,54 @@ void main() {
     expect(markerLayer.markers.single.point, const LatLng(-1.4, -78.8));
   });
 
+  testWidgets('consulta clima al recibir posición y permite actualizar', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Esperando la posición del andinista.'), findsOneWidget);
+    expect(weatherRepository.requestedPositions, isEmpty);
+
+    const position = GeoPosition(latitude: -0.7, longitude: -78.5);
+    trackingRepository.emitPosition(position);
+    await tester.pumpAndSettle();
+
+    expect(weatherRepository.requestedPositions, [position]);
+    expect(find.text('Temperatura: 4.2 °C'), findsOneWidget);
+    expect(find.text('Viento: 12.5 km/h'), findsOneWidget);
+
+    await tester.tap(find.text('Actualizar'));
+    await tester.pumpAndSettle();
+    expect(weatherRepository.requestedPositions, [position, position]);
+  });
+
+  testWidgets('muestra error del clima y reintenta sin cerrar la pantalla', (
+    tester,
+  ) async {
+    weatherRepository.shouldFail = true;
+    await pumpApp(tester);
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
+    trackingRepository.emitPosition(
+      const GeoPosition(latitude: -0.7, longitude: -78.5),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No se pudo obtener el clima'), findsOneWidget);
+    expect(find.text('Reintentar'), findsOneWidget);
+    expect(find.text('Pantalla de Rescatista'), findsOneWidget);
+
+    weatherRepository.shouldFail = false;
+    await tester.tap(find.text('Reintentar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No se pudo obtener el clima'), findsNothing);
+    expect(find.text('Temperatura: 4.2 °C'), findsOneWidget);
+    expect(weatherRepository.requestedPositions, hasLength(2));
+  });
+
   testWidgets('el sensor real detecta caída libre seguida de impacto', (
     tester,
   ) async {
@@ -276,6 +330,18 @@ class _TrackingRepository implements PositionTrackingRepository {
   Future<void> dispose() async {
     await _positions.close();
     await _errors.close();
+  }
+}
+
+class _WeatherRepository implements WeatherRepository {
+  final List<GeoPosition> requestedPositions = [];
+  bool shouldFail = false;
+
+  @override
+  Future<WeatherConditions> getWeatherAt(GeoPosition position) async {
+    requestedPositions.add(position);
+    if (shouldFail) throw Exception('Open-Meteo unavailable');
+    return const WeatherConditions(temperatureCelsius: 4.2, windSpeedKmh: 12.5);
   }
 }
 

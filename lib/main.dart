@@ -1,3 +1,4 @@
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -8,10 +9,12 @@ import 'data/repositories/chat_message_repository_impl.dart';
 import 'data/repositories/fall_event_repository_impl.dart';
 import 'data/repositories/location_repository_impl.dart';
 import 'data/repositories/position_tracking_repository_impl.dart';
+import 'data/repositories/weather_repository_impl.dart';
 import 'domain/entities/rescue_user.dart';
 import 'domain/entities/location_access_status.dart';
 import 'domain/use_cases/confirm_fall.dart';
 import 'domain/use_cases/detect_fall.dart';
+import 'domain/use_cases/get_weather_at_position.dart';
 import 'domain/use_cases/report_mountaineer_safe.dart';
 import 'domain/use_cases/set_simulated_acceleration.dart';
 import 'domain/use_cases/simulate_fall.dart';
@@ -47,6 +50,7 @@ Future<void> main() async {
     client,
     locationDataSource,
   );
+  final weatherRepository = WeatherRepositoryImpl(http.Client());
   final accelerometerRepository = AccelerometerRepositoryImpl(
     DeviceAccelerometerDataSource(),
   );
@@ -74,6 +78,7 @@ Future<void> main() async {
       watchPositionSendingErrors: WatchPositionSendingErrors(
         trackingRepository,
       ),
+      getWeatherAtPosition: GetWeatherAtPosition(weatherRepository),
     ),
   );
 }
@@ -92,6 +97,7 @@ class CotopaxiRescueApp extends StatefulWidget {
     required this.watchFallAlerts,
     required this.watchAndinistaPosition,
     required this.watchPositionSendingErrors,
+    required this.getWeatherAtPosition,
     super.key,
   });
 
@@ -107,6 +113,7 @@ class CotopaxiRescueApp extends StatefulWidget {
   final WatchFallAlerts watchFallAlerts;
   final WatchAndinistaPosition watchAndinistaPosition;
   final WatchPositionSendingErrors watchPositionSendingErrors;
+  final GetWeatherAtPosition getWeatherAtPosition;
 
   @override
   State<CotopaxiRescueApp> createState() => _CotopaxiRescueAppState();
@@ -157,6 +164,7 @@ class _CotopaxiRescueAppState extends State<CotopaxiRescueApp> {
               watchFallAlerts: widget.watchFallAlerts,
               watchAndinistaPosition: widget.watchAndinistaPosition,
               watchPositionSendingErrors: widget.watchPositionSendingErrors,
+              getWeatherAtPosition: widget.getWeatherAtPosition,
             ),
     );
   }

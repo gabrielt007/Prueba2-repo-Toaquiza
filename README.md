@@ -33,6 +33,12 @@ seguimiento. Si se deniega, la pantalla permanece abierta y explica el uso de la
 ubicación. El rescatista ve el último punto recibido en un mapa OpenStreetMap
 actualizado mediante Supabase Realtime.
 
+## Clima
+
+El rescatista consulta la temperatura actual y la velocidad del viento de la
+última posición conocida con la API gratuita de Open-Meteo. La tarjeta permite
+actualizar manualmente y muestra una opción de reintento si la solicitud falla.
+
 ## Detección de caídas
 
 Se evalúa la magnitud del acelerómetro (incluida la gravedad): caída libre bajo

@@ -1,4 +1,4 @@
-import '../entities/system_chat_message.dart';
+import '../entities/chat_message.dart';
 import '../repositories/chat_message_repository.dart';
 
 class ReportMountaineerSafe {
@@ -6,7 +6,7 @@ class ReportMountaineerSafe {
 
   final ChatMessageRepository _repository;
 
-  Future<SystemChatMessage> call() {
+  Future<ChatMessage> call() {
     return _repository.sendSystemMessage('El andinista está bien.');
   }
 }

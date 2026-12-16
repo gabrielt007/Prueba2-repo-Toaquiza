@@ -1,6 +1,8 @@
-import '../entities/system_chat_message.dart';
+import '../entities/chat_message.dart';
+import '../entities/rescue_user.dart';
 
 abstract interface class ChatMessageRepository {
-  Future<SystemChatMessage> sendSystemMessage(String message);
-  Stream<List<SystemChatMessage>> watchSystemMessages();
+  Future<ChatMessage> sendSystemMessage(String message);
+  Future<ChatMessage> sendUserMessage(String message, UserRole senderRole);
+  Stream<List<ChatMessage>> watchMessages();
 }

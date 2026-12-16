@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:cotopaxi_rescue/domain/entities/acceleration_reading.dart';
+import 'package:cotopaxi_rescue/domain/entities/chat_message.dart';
 import 'package:cotopaxi_rescue/domain/entities/fall_event.dart';
 import 'package:cotopaxi_rescue/domain/entities/geo_position.dart';
 import 'package:cotopaxi_rescue/domain/entities/location_access_status.dart';
 import 'package:cotopaxi_rescue/domain/entities/position_sending_error.dart';
-import 'package:cotopaxi_rescue/domain/entities/system_chat_message.dart';
+import 'package:cotopaxi_rescue/domain/entities/rescue_user.dart';
 import 'package:cotopaxi_rescue/domain/entities/weather_conditions.dart';
 import 'package:cotopaxi_rescue/domain/repositories/accelerometer_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/chat_message_repository.dart';
@@ -17,6 +18,7 @@ import 'package:cotopaxi_rescue/domain/use_cases/confirm_fall.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/detect_fall.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/get_weather_at_position.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/report_mountaineer_safe.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/send_chat_message.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/set_simulated_acceleration.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/simulate_fall.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/start_position_sending.dart';
@@ -25,7 +27,7 @@ import 'package:cotopaxi_rescue/domain/use_cases/watch_acceleration.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/watch_andinista_position.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/watch_fall_alerts.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/watch_position_sending_errors.dart';
-import 'package:cotopaxi_rescue/domain/use_cases/watch_system_messages.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_chat_messages.dart';
 import 'package:cotopaxi_rescue/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -72,7 +74,8 @@ void main() {
           chatMessageRepository,
         ),
         reportMountaineerSafe: ReportMountaineerSafe(chatMessageRepository),
-        watchSystemMessages: WatchSystemMessages(chatMessageRepository),
+        sendChatMessage: SendChatMessage(chatMessageRepository),
+        watchChatMessages: WatchChatMessages(chatMessageRepository),
         watchFallAlerts: WatchFallAlerts(fallEventRepository),
         watchAndinistaPosition: WatchAndinistaPosition(trackingRepository),
         watchPositionSendingErrors: WatchPositionSendingErrors(
@@ -233,6 +236,67 @@ void main() {
     expect(find.text('No se pudo obtener el clima'), findsNothing);
     expect(find.text('Temperatura: 4.2 °C'), findsOneWidget);
     expect(weatherRepository.requestedPositions, hasLength(2));
+  });
+
+  testWidgets('carga historial cronológico y diferencia mensajes del sistema', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await chatMessageRepository.sendSystemMessage('Aviso del sistema');
+    await chatMessageRepository.sendUserMessage(
+      'Mensaje anterior',
+      UserRole.mountaineer,
+    );
+    await pumpApp(tester);
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chat'), findsOneWidget);
+    expect(find.text('Sistema'), findsOneWidget);
+    expect(find.text('Andinista'), findsOneWidget);
+    final systemMessage = find.text('Aviso del sistema');
+    final userMessage = find.text('Mensaje anterior');
+    expect(
+      tester.getTopLeft(systemMessage).dy,
+      lessThan(tester.getTopLeft(userMessage).dy),
+    );
+
+    final systemCard = tester.widget<Card>(
+      find.ancestor(of: systemMessage, matching: find.byType(Card)).first,
+    );
+    final userCard = tester.widget<Card>(
+      find.ancestor(of: userMessage, matching: find.byType(Card)).first,
+    );
+    expect(systemCard.color, isNotNull);
+    expect(userCard.color, isNull);
+  });
+
+  testWidgets('envía desde el rol y recibe mensajes nuevos en tiempo real', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Mensaje del rescatista');
+    await tester.tap(find.byTooltip('Enviar mensaje'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mensaje del rescatista'), findsOneWidget);
+    expect(find.text('Rescatista'), findsOneWidget);
+    expect(chatMessageRepository.lastSenderRole, UserRole.onDutyRescuer);
+
+    await chatMessageRepository.sendUserMessage(
+      'Mensaje del andinista',
+      UserRole.mountaineer,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mensaje del andinista'), findsOneWidget);
+    expect(find.text('Andinista'), findsOneWidget);
   });
 
   testWidgets('el sensor real detecta caída libre seguida de impacto', (
@@ -431,17 +495,48 @@ class _FallEventRepository implements FallEventRepository {
 
 class _ChatMessageRepository implements ChatMessageRepository {
   final List<String> sentMessages = [];
-  final List<SystemChatMessage> _messages = [];
-  final StreamController<List<SystemChatMessage>> _changes =
-      StreamController<List<SystemChatMessage>>.broadcast(sync: true);
+  final List<ChatMessage> _messages = [];
+  final StreamController<List<ChatMessage>> _changes =
+      StreamController<List<ChatMessage>>.broadcast(sync: true);
+  UserRole? lastSenderRole;
 
   @override
-  Future<SystemChatMessage> sendSystemMessage(String message) async {
+  Future<ChatMessage> sendSystemMessage(String message) {
     sentMessages.add(message);
-    final chatMessage = SystemChatMessage(
-      id: '${_messages.length}',
+    return _recordMessage(
+      senderRole: 'sistema',
+      isSystem: true,
       message: message,
-      createdAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<ChatMessage> sendUserMessage(String message, UserRole senderRole) {
+    lastSenderRole = senderRole;
+    return _recordMessage(
+      senderRole: senderRole == UserRole.mountaineer
+          ? 'andinista'
+          : 'rescatista',
+      isSystem: false,
+      message: message,
+    );
+  }
+
+  Future<ChatMessage> _recordMessage({
+    required String senderRole,
+    required bool isSystem,
+    required String message,
+  }) async {
+    final chatMessage = ChatMessage(
+      id: '${_messages.length}',
+      senderRole: senderRole,
+      isSystem: isSystem,
+      message: message,
+      createdAt: DateTime.utc(
+        2026,
+        1,
+        1,
+      ).add(Duration(seconds: _messages.length)),
     );
     _messages.add(chatMessage);
     _changes.add(List.unmodifiable(_messages));
@@ -449,7 +544,7 @@ class _ChatMessageRepository implements ChatMessageRepository {
   }
 
   @override
-  Stream<List<SystemChatMessage>> watchSystemMessages() async* {
+  Stream<List<ChatMessage>> watchMessages() async* {
     yield List.unmodifiable(_messages);
     yield* _changes.stream;
   }

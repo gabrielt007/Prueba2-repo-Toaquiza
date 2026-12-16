@@ -1,5 +1,5 @@
 import '../entities/fall_event.dart';
-import '../entities/system_chat_message.dart';
+import '../entities/chat_message.dart';
 import '../repositories/chat_message_repository.dart';
 import '../repositories/fall_event_repository.dart';
 import '../repositories/location_repository.dart';
@@ -15,7 +15,7 @@ class ConfirmFall {
   final FallEventRepository _fallEventRepository;
   final ChatMessageRepository _chatMessageRepository;
 
-  Future<SystemChatMessage> call({required bool isSimulated}) async {
+  Future<ChatMessage> call({required bool isSimulated}) async {
     final position = await _locationRepository.getCurrentPosition();
     await _fallEventRepository.saveConfirmedFall(
       FallEvent(

@@ -16,6 +16,7 @@ import 'domain/use_cases/confirm_fall.dart';
 import 'domain/use_cases/detect_fall.dart';
 import 'domain/use_cases/get_weather_at_position.dart';
 import 'domain/use_cases/report_mountaineer_safe.dart';
+import 'domain/use_cases/send_chat_message.dart';
 import 'domain/use_cases/set_simulated_acceleration.dart';
 import 'domain/use_cases/simulate_fall.dart';
 import 'domain/use_cases/start_position_sending.dart';
@@ -24,7 +25,7 @@ import 'domain/use_cases/watch_acceleration.dart';
 import 'domain/use_cases/watch_andinista_position.dart';
 import 'domain/use_cases/watch_fall_alerts.dart';
 import 'domain/use_cases/watch_position_sending_errors.dart';
-import 'domain/use_cases/watch_system_messages.dart';
+import 'domain/use_cases/watch_chat_messages.dart';
 import 'presentation/pages/role_page.dart';
 import 'presentation/pages/startup_page.dart';
 
@@ -72,7 +73,8 @@ Future<void> main() async {
         chatMessageRepository,
       ),
       reportMountaineerSafe: ReportMountaineerSafe(chatMessageRepository),
-      watchSystemMessages: WatchSystemMessages(chatMessageRepository),
+      sendChatMessage: SendChatMessage(chatMessageRepository),
+      watchChatMessages: WatchChatMessages(chatMessageRepository),
       watchFallAlerts: WatchFallAlerts(fallEventRepository),
       watchAndinistaPosition: WatchAndinistaPosition(trackingRepository),
       watchPositionSendingErrors: WatchPositionSendingErrors(
@@ -93,7 +95,8 @@ class CotopaxiRescueApp extends StatefulWidget {
     required this.detectFall,
     required this.confirmFall,
     required this.reportMountaineerSafe,
-    required this.watchSystemMessages,
+    required this.sendChatMessage,
+    required this.watchChatMessages,
     required this.watchFallAlerts,
     required this.watchAndinistaPosition,
     required this.watchPositionSendingErrors,
@@ -109,7 +112,8 @@ class CotopaxiRescueApp extends StatefulWidget {
   final DetectFall detectFall;
   final ConfirmFall confirmFall;
   final ReportMountaineerSafe reportMountaineerSafe;
-  final WatchSystemMessages watchSystemMessages;
+  final SendChatMessage sendChatMessage;
+  final WatchChatMessages watchChatMessages;
   final WatchFallAlerts watchFallAlerts;
   final WatchAndinistaPosition watchAndinistaPosition;
   final WatchPositionSendingErrors watchPositionSendingErrors;
@@ -160,7 +164,8 @@ class _CotopaxiRescueAppState extends State<CotopaxiRescueApp> {
               detectFall: widget.detectFall,
               confirmFall: widget.confirmFall,
               reportMountaineerSafe: widget.reportMountaineerSafe,
-              watchSystemMessages: widget.watchSystemMessages,
+              sendChatMessage: widget.sendChatMessage,
+              watchChatMessages: widget.watchChatMessages,
               watchFallAlerts: widget.watchFallAlerts,
               watchAndinistaPosition: widget.watchAndinistaPosition,
               watchPositionSendingErrors: widget.watchPositionSendingErrors,

@@ -5,24 +5,25 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/acceleration_reading.dart';
+import '../../domain/entities/chat_message.dart';
 import '../../domain/entities/fall_event.dart';
 import '../../domain/entities/geo_position.dart';
 import '../../domain/entities/location_access_status.dart';
 import '../../domain/entities/position_sending_error.dart';
 import '../../domain/entities/rescue_user.dart';
-import '../../domain/entities/system_chat_message.dart';
 import '../../domain/entities/weather_conditions.dart';
 import '../../domain/use_cases/confirm_fall.dart';
 import '../../domain/use_cases/detect_fall.dart';
 import '../../domain/use_cases/get_weather_at_position.dart';
 import '../../domain/use_cases/report_mountaineer_safe.dart';
+import '../../domain/use_cases/send_chat_message.dart';
 import '../../domain/use_cases/set_simulated_acceleration.dart';
 import '../../domain/use_cases/simulate_fall.dart';
 import '../../domain/use_cases/watch_acceleration.dart';
 import '../../domain/use_cases/watch_andinista_position.dart';
 import '../../domain/use_cases/watch_fall_alerts.dart';
 import '../../domain/use_cases/watch_position_sending_errors.dart';
-import '../../domain/use_cases/watch_system_messages.dart';
+import '../../domain/use_cases/watch_chat_messages.dart';
 
 class RolePage extends StatefulWidget {
   const RolePage({
@@ -35,7 +36,8 @@ class RolePage extends StatefulWidget {
     required this.detectFall,
     required this.confirmFall,
     required this.reportMountaineerSafe,
-    required this.watchSystemMessages,
+    required this.sendChatMessage,
+    required this.watchChatMessages,
     required this.watchFallAlerts,
     required this.watchAndinistaPosition,
     required this.watchPositionSendingErrors,
@@ -52,7 +54,8 @@ class RolePage extends StatefulWidget {
   final DetectFall detectFall;
   final ConfirmFall confirmFall;
   final ReportMountaineerSafe reportMountaineerSafe;
-  final WatchSystemMessages watchSystemMessages;
+  final SendChatMessage sendChatMessage;
+  final WatchChatMessages watchChatMessages;
   final WatchFallAlerts watchFallAlerts;
   final WatchAndinistaPosition watchAndinistaPosition;
   final WatchPositionSendingErrors watchPositionSendingErrors;
@@ -66,11 +69,13 @@ class _RolePageState extends State<RolePage> {
   static const int _countdownDuration = 20;
 
   StreamSubscription<AccelerationReading>? _accelerationSubscription;
-  StreamSubscription<List<SystemChatMessage>>? _messagesSubscription;
+  StreamSubscription<List<ChatMessage>>? _messagesSubscription;
   StreamSubscription<List<FallEvent>>? _alertsSubscription;
   StreamSubscription<GeoPosition>? _positionSubscription;
   StreamSubscription<PositionSendingError>? _positionErrorsSubscription;
   Timer? _countdownTimer;
+  final TextEditingController _chatMessageController = TextEditingController();
+  final ScrollController _chatScrollController = ScrollController();
   final MapController _mapController = MapController();
   double _accelerationMagnitude = 9.8;
   double _simulatedMagnitude = 9.8;
@@ -82,11 +87,12 @@ class _RolePageState extends State<RolePage> {
   bool _hasRequestedInitialWeather = false;
   bool _fallWasSimulated = false;
   bool _isSendingSafeMessage = false;
+  bool _isSendingChatMessage = false;
   bool _isSavingFall = false;
   int? _countdownSeconds;
   int _weatherRequestId = 0;
   WeatherConditions? _weather;
-  List<SystemChatMessage> _systemMessages = const [];
+  List<ChatMessage> _chatMessages = const [];
   List<FallEvent> _fallAlerts = const [];
   PositionSendingError? _positionSendingError;
 
@@ -95,8 +101,11 @@ class _RolePageState extends State<RolePage> {
   @override
   void initState() {
     super.initState();
-    _messagesSubscription = widget.watchSystemMessages().listen((messages) {
-      if (mounted) setState(() => _systemMessages = messages);
+    _messagesSubscription = widget.watchChatMessages().listen((messages) {
+      if (mounted) {
+        setState(() => _mergeChatMessages(messages));
+        _scrollChatToLatest();
+      }
     }, onError: _handleStreamError);
     if (_isMountaineer) {
       _subscribeToAcceleration();
@@ -221,7 +230,7 @@ class _RolePageState extends State<RolePage> {
       if (mounted) {
         setState(() {
           _countdownSeconds = null;
-          _appendSystemMessage(message);
+          _appendChatMessage(message);
         });
       }
     } catch (error) {
@@ -239,7 +248,7 @@ class _RolePageState extends State<RolePage> {
     });
     try {
       final message = await widget.reportMountaineerSafe();
-      if (mounted) setState(() => _appendSystemMessage(message));
+      if (mounted) setState(() => _appendChatMessage(message));
     } catch (error) {
       _showError('No se pudo enviar el mensaje del sistema: $error');
     } finally {
@@ -247,9 +256,52 @@ class _RolePageState extends State<RolePage> {
     }
   }
 
-  void _appendSystemMessage(SystemChatMessage message) {
-    if (_systemMessages.any((existing) => existing.id == message.id)) return;
-    _systemMessages = [..._systemMessages, message];
+  void _appendChatMessage(ChatMessage message) {
+    if (_chatMessages.any((existing) => existing.id == message.id)) return;
+    _chatMessages = [..._chatMessages, message]
+      ..sort((first, second) => first.createdAt.compareTo(second.createdAt));
+    _scrollChatToLatest();
+  }
+
+  void _mergeChatMessages(List<ChatMessage> messages) {
+    final messagesById = {
+      for (final message in _chatMessages) message.id: message,
+    };
+    for (final message in messages) {
+      messagesById[message.id] = message;
+    }
+    _chatMessages = messagesById.values.toList()
+      ..sort((first, second) => first.createdAt.compareTo(second.createdAt));
+  }
+
+  void _scrollChatToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_chatScrollController.hasClients) {
+        _chatScrollController.jumpTo(
+          _chatScrollController.position.maxScrollExtent,
+        );
+      }
+    });
+  }
+
+  Future<void> _sendChatMessage() async {
+    final message = _chatMessageController.text.trim();
+    if (message.isEmpty || _isSendingChatMessage) return;
+
+    setState(() => _isSendingChatMessage = true);
+    try {
+      final sentMessage = await widget.sendChatMessage(
+        message: message,
+        senderRole: widget.role,
+      );
+      if (!mounted) return;
+      _chatMessageController.clear();
+      setState(() => _appendChatMessage(sentMessage));
+    } catch (error) {
+      _showError('No se pudo enviar el mensaje: $error');
+    } finally {
+      if (mounted) setState(() => _isSendingChatMessage = false);
+    }
   }
 
   void _openSimulator() {
@@ -355,6 +407,8 @@ class _RolePageState extends State<RolePage> {
     unawaited(_alertsSubscription?.cancel());
     unawaited(_positionSubscription?.cancel());
     unawaited(_positionErrorsSubscription?.cancel());
+    _chatMessageController.dispose();
+    _chatScrollController.dispose();
     super.dispose();
   }
 
@@ -403,8 +457,9 @@ class _RolePageState extends State<RolePage> {
         ),
         if (_countdownSeconds != null) _buildCountdown(),
         const Divider(),
-        const Text('Mensajes del sistema'),
-        Expanded(child: _buildSystemMessages()),
+        const Text('Chat'),
+        Expanded(child: _buildChatMessages()),
+        _buildChatInput(),
       ],
     );
   }
@@ -445,8 +500,9 @@ class _RolePageState extends State<RolePage> {
         const SizedBox(height: 8),
         Expanded(flex: 3, child: _buildMap()),
         const Divider(),
-        const Text('Mensajes del sistema'),
-        Expanded(flex: 1, child: _buildSystemMessages()),
+        const Text('Chat'),
+        Expanded(flex: 1, child: _buildChatMessages()),
+        _buildChatInput(),
       ],
     );
   }
@@ -541,16 +597,62 @@ class _RolePageState extends State<RolePage> {
     );
   }
 
-  Widget _buildSystemMessages() {
+  Widget _buildChatMessages() {
     return ListView.builder(
-      itemCount: _systemMessages.length,
+      controller: _chatScrollController,
+      itemCount: _chatMessages.length,
       itemBuilder: (context, index) {
-        final message = _systemMessages[index];
-        return ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: Text(message.message),
+        final message = _chatMessages[index];
+        final senderName = switch (message.senderRole) {
+          'andinista' => 'Andinista',
+          'rescatista' => 'Rescatista',
+          'sistema' => 'Sistema',
+          _ => message.senderRole,
+        };
+        return Card(
+          color: message.isSystem
+              ? Theme.of(context).colorScheme.secondaryContainer
+              : null,
+          child: ListTile(
+            leading: Icon(
+              message.isSystem ? Icons.info_outline : Icons.person_outline,
+            ),
+            title: Text(message.isSystem ? 'Sistema' : senderName),
+            subtitle: Text(message.message),
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildChatInput() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _chatMessageController,
+              decoration: const InputDecoration(
+                hintText: 'Escribe un mensaje',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _sendChatMessage(),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Enviar mensaje',
+            onPressed: _isSendingChatMessage ? null : _sendChatMessage,
+            icon: _isSendingChatMessage
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.send),
+          ),
+        ],
+      ),
     );
   }
 

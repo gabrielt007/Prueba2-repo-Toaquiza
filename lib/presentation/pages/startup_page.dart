@@ -1,19 +1,28 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/entities/rescue_user.dart';
+
 class StartupPage extends StatelessWidget {
-  const StartupPage({super.key});
+  const StartupPage({required this.onSelectRole, super.key});
+
+  final ValueChanged<UserRole> onSelectRole;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Rescate Andino')),
-      body: const Center(
+      body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Proyecto base listo'),
-            SizedBox(height: 8),
-            Text('Arquitectura separada: domain · data · presentation'),
+            ElevatedButton(
+              onPressed: () => onSelectRole(UserRole.mountaineer),
+              child: const Text('Entrar como andinista'),
+            ),
+            ElevatedButton(
+              onPressed: () => onSelectRole(UserRole.onDutyRescuer),
+              child: const Text('Entrar como rescatista'),
+            ),
           ],
         ),
       ),

@@ -1,72 +1,392 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:cotopaxi_rescue/main.dart';
+import 'dart:async';
+
+import 'package:cotopaxi_rescue/domain/entities/acceleration_reading.dart';
+import 'package:cotopaxi_rescue/domain/entities/fall_event.dart';
+import 'package:cotopaxi_rescue/domain/entities/geo_position.dart';
+import 'package:cotopaxi_rescue/domain/entities/location_access_status.dart';
+import 'package:cotopaxi_rescue/domain/entities/position_sending_error.dart';
+import 'package:cotopaxi_rescue/domain/entities/system_chat_message.dart';
+import 'package:cotopaxi_rescue/domain/repositories/accelerometer_repository.dart';
+import 'package:cotopaxi_rescue/domain/repositories/chat_message_repository.dart';
+import 'package:cotopaxi_rescue/domain/repositories/fall_event_repository.dart';
+import 'package:cotopaxi_rescue/domain/repositories/location_repository.dart';
 import 'package:cotopaxi_rescue/domain/repositories/position_tracking_repository.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/confirm_fall.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/detect_fall.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/report_mountaineer_safe.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/set_simulated_acceleration.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/simulate_fall.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/start_position_sending.dart';
 import 'package:cotopaxi_rescue/domain/use_cases/stop_position_sending.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_acceleration.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_andinista_position.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_fall_alerts.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_position_sending_errors.dart';
+import 'package:cotopaxi_rescue/domain/use_cases/watch_system_messages.dart';
+import 'package:cotopaxi_rescue/main.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   late _TrackingRepository trackingRepository;
+  late _AccelerometerRepository accelerometerRepository;
+  late _FallEventRepository fallEventRepository;
+  late _ChatMessageRepository chatMessageRepository;
 
   setUp(() {
     trackingRepository = _TrackingRepository();
+    accelerometerRepository = _AccelerometerRepository();
+    fallEventRepository = _FallEventRepository();
+    chatMessageRepository = _ChatMessageRepository();
+  });
+
+  tearDown(() async {
+    await accelerometerRepository.dispose();
+    await fallEventRepository.dispose();
+    await chatMessageRepository.dispose();
+    await trackingRepository.dispose();
   });
 
   Future<void> pumpApp(WidgetTester tester) async {
+    final locationRepository = _LocationRepository();
     await tester.pumpWidget(
       CotopaxiRescueApp(
         startPositionSending: StartPositionSending(trackingRepository),
         stopPositionSending: StopPositionSending(trackingRepository),
+        watchAcceleration: WatchAcceleration(accelerometerRepository),
+        setSimulatedAcceleration: SetSimulatedAcceleration(
+          accelerometerRepository,
+        ),
+        simulateFall: SimulateFall(accelerometerRepository),
+        detectFall: DetectFall(),
+        confirmFall: ConfirmFall(
+          locationRepository,
+          fallEventRepository,
+          chatMessageRepository,
+        ),
+        reportMountaineerSafe: ReportMountaineerSafe(chatMessageRepository),
+        watchSystemMessages: WatchSystemMessages(chatMessageRepository),
+        watchFallAlerts: WatchFallAlerts(fallEventRepository),
+        watchAndinistaPosition: WatchAndinistaPosition(trackingRepository),
+        watchPositionSendingErrors: WatchPositionSendingErrors(
+          trackingRepository,
+        ),
       ),
     );
   }
 
-  testWidgets('permite entrar y salir como andinista', (tester) async {
-    await pumpApp(tester);
-
-    expect(find.text('Entrar como andinista'), findsOneWidget);
-    expect(find.text('Entrar como rescatista'), findsOneWidget);
-
+  Future<void> enterMountaineer(WidgetTester tester) async {
     await tester.tap(find.text('Entrar como andinista'));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> triggerSimulatedFall(WidgetTester tester) async {
+    await tester.tap(find.text('Abrir simulador'));
+    await tester.pumpAndSettle();
+    expect(find.text('Usar modo simulado'), findsOneWidget);
+    await tester.tap(find.text('Usar modo simulado'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ElevatedButton>(
+            find.widgetWithText(ElevatedButton, 'Simular caída'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('Simular caída'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+  }
+
+  testWidgets('muestra la lectura real actualizada del acelerómetro', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    expect(find.byType(ElevatedButton), findsNWidgets(2));
+    await enterMountaineer(tester);
+
+    accelerometerRepository.emitRealReading(0, 0, 12.4);
+    await tester.pump();
+
+    expect(find.text('Lectura REAL'), findsOneWidget);
+    expect(find.text('Acelerómetro: 12.40 m/s²'), findsOneWidget);
+  });
+
+  testWidgets('seleccionar rol y salir regresa al inicio y detiene tracking', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await enterMountaineer(tester);
 
     expect(find.text('Pantalla de Andinista'), findsOneWidget);
     expect(trackingRepository.startCalls, 1);
-
+    expect(trackingRepository.startInterval, const Duration(seconds: 15));
     await tester.tap(find.text('Salir'));
     await tester.pumpAndSettle();
 
     expect(find.text('Entrar como andinista'), findsOneWidget);
     expect(trackingRepository.stopCalls, 1);
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pantalla de Rescatista'), findsOneWidget);
   });
 
-  testWidgets('permite entrar y salir como rescatista', (tester) async {
+  testWidgets('permiso de ubicación denegado muestra explicación y no cierra', (
+    tester,
+  ) async {
+    trackingRepository.accessStatus = LocationAccessStatus.denied;
     await pumpApp(tester);
+    await enterMountaineer(tester);
 
+    expect(find.text('Pantalla de Andinista'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Se necesita permiso de ubicación para compartir tu posición',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Salir'), findsOneWidget);
+  });
+
+  testWidgets('el mapa del rescatista actualiza el marcador por stream', (
+    tester,
+  ) async {
+    await pumpApp(tester);
     await tester.tap(find.text('Entrar como rescatista'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Pantalla de Rescatista'), findsOneWidget);
-    expect(trackingRepository.startCalls, 1);
+    expect(find.byType(FlutterMap), findsOneWidget);
+    expect(find.byType(MarkerLayer), findsOneWidget);
+
+    trackingRepository.emitPosition(
+      const GeoPosition(latitude: -0.7, longitude: -78.5),
+    );
+    await tester.pump();
+
+    var markerLayer = tester.widget<MarkerLayer>(find.byType(MarkerLayer));
+    expect(markerLayer.markers.single.point, const LatLng(-0.7, -78.5));
+
+    trackingRepository.emitPosition(
+      const GeoPosition(latitude: -1.4, longitude: -78.8),
+    );
+    await tester.pump();
+
+    markerLayer = tester.widget<MarkerLayer>(find.byType(MarkerLayer));
+    expect(markerLayer.markers.single.point, const LatLng(-1.4, -78.8));
+  });
+
+  testWidgets('el sensor real detecta caída libre seguida de impacto', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await enterMountaineer(tester);
+
+    accelerometerRepository.emitRealReading(0, 0, 0.5);
+    await tester.pump();
+    accelerometerRepository.emitRealReading(0, 0, 25);
+    await tester.pump();
+
+    expect(find.text('Posible caída. Alerta en 20 segundos.'), findsOneWidget);
+    expect(find.text('Lectura REAL'), findsOneWidget);
+  });
+
+  testWidgets('simular caída y confirmar Estoy bien no genera alerta', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await enterMountaineer(tester);
+    await triggerSimulatedFall(tester);
+
+    expect(find.text('Lectura SIMULADA'), findsOneWidget);
+    expect(find.text('Posible caída. Alerta en 20 segundos.'), findsOneWidget);
+
+    await tester.tap(find.text('Estoy bien'));
+    await tester.pumpAndSettle();
+
+    expect(fallEventRepository.savedEvents, isEmpty);
+    expect(chatMessageRepository.sentMessages, ['El andinista está bien.']);
+    expect(find.text('El andinista está bien.'), findsOneWidget);
+  });
+
+  testWidgets('sin respuesta guarda caída, mensaje y alerta al rescatista', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await enterMountaineer(tester);
+    await triggerSimulatedFall(tester);
+
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+
+    expect(fallEventRepository.savedEvents, hasLength(1));
+    expect(fallEventRepository.savedEvents.single.position, isNotNull);
+    expect(fallEventRepository.savedEvents.single.isSimulated, isTrue);
+    expect(
+      chatMessageRepository.sentMessages.single,
+      'ALERTA: El andinista no respondió y se confirmó una posible caída.',
+    );
 
     await tester.tap(find.text('Salir'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Entrar como rescatista'));
+    await tester.pumpAndSettle();
 
-    expect(find.text('Entrar como rescatista'), findsOneWidget);
-    expect(trackingRepository.stopCalls, 1);
+    expect(find.text('ALERTA DE CAÍDA RECIBIDA'), findsOneWidget);
   });
 }
 
 class _TrackingRepository implements PositionTrackingRepository {
   int startCalls = 0;
   int stopCalls = 0;
+  Duration? startInterval;
+  LocationAccessStatus accessStatus = LocationAccessStatus.granted;
+  final StreamController<GeoPosition> _positions =
+      StreamController<GeoPosition>.broadcast(sync: true);
+  final StreamController<PositionSendingError> _errors =
+      StreamController<PositionSendingError>.broadcast(sync: true);
 
   @override
-  Future<void> startSendingPositions() async {
+  Future<LocationAccessStatus> startSendingPositions({
+    required Duration interval,
+  }) async {
     startCalls++;
+    startInterval = interval;
+    return accessStatus;
   }
 
   @override
   Future<void> stopSendingPositions() async {
     stopCalls++;
   }
+
+  @override
+  Stream<GeoPosition> watchAndinistaPosition() => _positions.stream;
+
+  @override
+  Stream<PositionSendingError> watchSendingErrors() => _errors.stream;
+
+  void emitPosition(GeoPosition position) => _positions.add(position);
+
+  Future<void> dispose() async {
+    await _positions.close();
+    await _errors.close();
+  }
+}
+
+class _AccelerometerRepository implements AccelerometerRepository {
+  final StreamController<AccelerationReading> _realReadings =
+      StreamController<AccelerationReading>.broadcast(sync: true);
+  final StreamController<AccelerationReading> _simulatedReadings =
+      StreamController<AccelerationReading>.broadcast(sync: true);
+  AccelerationReading _currentSimulatedReading = const AccelerationReading(
+    x: 0,
+    y: 0,
+    z: 9.8,
+    isSimulated: true,
+  );
+
+  void emitRealReading(double x, double y, double z) {
+    _realReadings.add(
+      AccelerationReading(x: x, y: y, z: z, isSimulated: false),
+    );
+  }
+
+  @override
+  Stream<AccelerationReading> watchRealReadings() => _realReadings.stream;
+
+  @override
+  Stream<AccelerationReading> watchSimulatedReadings() async* {
+    yield _currentSimulatedReading;
+    yield* _simulatedReadings.stream;
+  }
+
+  @override
+  Future<void> setSimulatedAcceleration(double magnitude) async {
+    _emitSimulatedReading(magnitude);
+  }
+
+  @override
+  Future<void> simulateFall() async {
+    _emitSimulatedReading(0.5);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    _emitSimulatedReading(25);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    _emitSimulatedReading(9.8);
+  }
+
+  void _emitSimulatedReading(double magnitude) {
+    _currentSimulatedReading = AccelerationReading(
+      x: 0,
+      y: 0,
+      z: magnitude,
+      isSimulated: true,
+    );
+    _simulatedReadings.add(_currentSimulatedReading);
+  }
+
+  Future<void> dispose() async {
+    await _realReadings.close();
+    await _simulatedReadings.close();
+  }
+}
+
+class _LocationRepository implements LocationRepository {
+  @override
+  Future<GeoPosition?> getCurrentPosition() async {
+    return const GeoPosition(latitude: -0.6833, longitude: -78.4333);
+  }
+}
+
+class _FallEventRepository implements FallEventRepository {
+  final List<FallEvent> savedEvents = [];
+  final StreamController<List<FallEvent>> _changes =
+      StreamController<List<FallEvent>>.broadcast(sync: true);
+
+  @override
+  Future<void> saveConfirmedFall(FallEvent event) async {
+    savedEvents.add(event);
+    _changes.add(List.unmodifiable(savedEvents));
+  }
+
+  @override
+  Stream<List<FallEvent>> watchConfirmedFalls() async* {
+    yield List.unmodifiable(savedEvents);
+    yield* _changes.stream;
+  }
+
+  Future<void> dispose() => _changes.close();
+}
+
+class _ChatMessageRepository implements ChatMessageRepository {
+  final List<String> sentMessages = [];
+  final List<SystemChatMessage> _messages = [];
+  final StreamController<List<SystemChatMessage>> _changes =
+      StreamController<List<SystemChatMessage>>.broadcast(sync: true);
+
+  @override
+  Future<SystemChatMessage> sendSystemMessage(String message) async {
+    sentMessages.add(message);
+    final chatMessage = SystemChatMessage(
+      id: '${_messages.length}',
+      message: message,
+      createdAt: DateTime.now(),
+    );
+    _messages.add(chatMessage);
+    _changes.add(List.unmodifiable(_messages));
+    return chatMessage;
+  }
+
+  @override
+  Stream<List<SystemChatMessage>> watchSystemMessages() async* {
+    yield List.unmodifiable(_messages);
+    yield* _changes.stream;
+  }
+
+  Future<void> dispose() => _changes.close();
 }
